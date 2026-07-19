@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>KL Trendy Hotspot — Interactive Map</title>
+  <meta name="theme-color" content="#4CAF50" id="meta-theme" />
+
+  <!-- CSS: simple modern look -->
+  <style>
+    :root{
+      --theme-color:#4CAF50;
+      --bg:#071019;
+      --muted:#cbd5e1;
+      --card:rgba(255,255,255,0.04);
+      --glass:rgba(255,255,255,0.03);
+      --radius:12px;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;color:var(--muted);background:linear-gradient(180deg,#071019 0%, #07161a 100%);-webkit-font-smoothing:antialiased}
+    a{color:inherit;text-decoration:none}
+    header{position:sticky;top:0;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-bottom:1px solid rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:space-between;padding:12px 18px;z-index:9999}
+    .brand{display:flex;gap:12px;align-items:center}
+    .logo{width:40px;height:40px;border-radius:8px;background:var(--theme-color);box-shadow:0 6px 18px rgba(0,0,0,0.5)}
+    .title{font-weight:800;color:#fff}
+    .subtitle{font-size:12px;color:rgba(255,255,255,0.6)}
+    .controls{display:flex;gap:8px;align-items:center}
+    .btn{background:var(--theme-color);color:#071012;padding:8px 12px;border-radius:8px;font-weight:700}
+    .container{display:flex;gap:16px;padding:18px;max-width:1200px;margin:20px auto}
+    .panel{width:320px;background:var(--card);padding:14px;border-radius:12px;border:1px solid rgba(255,255,255,0.03);height:calc(100vh - 120px);overflow:auto}
+    #map{flex:1;height:calc(100vh - 120px);border-radius:12px;border:1px solid rgba(255,255,255,0.04);overflow:hidden}
+    .search{width:100%;padding:8px;border-radius:8px;border:none;outline:none;margin-bottom:10px}
+    .item{padding:8px;border-radius:8px;margin-bottom:8px;background:rgba(255,255,255,0.02);cursor:pointer}
+    .item:hover{background:rgba(255,255,255,0.03)}
+    .meta{font-size:12px;color:rgba(255,255,255,0.65)}
+    footer{max-width:1200px;margin:20px auto;color:rgba(255,255,255,0.5);text-align:center}
+    @media (max-width:960px){.container{flex-direction:column}.panel{width:100%;height:auto}.logo{display:none}}
+  </style>
+
+  <!-- Leaflet + plugins + PapaParse -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="logo" id="logo" aria-hidden="true"></span>
+      <div>
+        <div class="title">KL Trendy Hotspot</div>
+        <div class="subtitle">Spatial sentiment hotspots — interactive</div>
+      </div>
+    </div>
+    <div class="controls">
+      <a class="btn" href="#map" id="zoomAll">Focus Map</a>
+    </div>
+  </header>
+
+  <div class="container">
+    <aside class="panel" id="sidebar">
+      <input class="search" id="q" placeholder="Search restaurants (type to filter)"/>
+      <div id="list">Loading data…</div>
+      <hr style="border:0;border-top:1px solid rgba(255,255,255,0.03);margin:10px 0" />
+      <div class="meta">To use this page: upload two CSVs to the same folder as this index.html:
+        <ul>
+          <li><code>kl_trendy_places_final.csv</code> — merged summary (must have Latitude, Longitude, total_reviews, avg_sentiment)</li>
+          <li><code>kl_trendy_restaurants_v3_accurate.csv</code> — optional coords lookup (if you want additional names)</li>
+        </ul>
+      </div>
+    </aside>
+
+    <main id="map"></main>
+  </div>
+
+  <footer>Built from your notebook — copy this file and the CSVs to GitHub Pages.</footer>
+
+  <script>
+  // Apply theme color from URL hash (e.g. #4CAF50)
+  (function(){
+    function applyColor(hex){
+      if(!hex) return;
+      hex = hex.replace('#','').split('?')[0];
+      if(!/^[0-9A-Fa-f]{6}$/.test(hex)) return;
+      const value = '#' + hex;
+      document.documentElement.style.setProperty('--theme-color', value);
+      const meta = document.getElementById('meta-theme'); if(meta) meta.setAttribute('content', value);
+      const logo = document.getElementById('logo'); if(logo) logo.style.background = value;
+    }
+    applyColor(location.hash.replace('#',''));
+    window.addEventListener('hashchange', ()=> applyColor(location.hash.replace('#','')));
+  })();
+
+  // Create map
+  const map = L.map('map', {zoomControl:true}).setView([3.1390, 101.6869], 12);
+  const esri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {attribution:'Esri'}).addTo(map);
+  const osm  = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'© OpenStreetMap'}).addTo(map);
+  const baseMaps = { "Esri Satellite": esri, "OpenStreetMap": osm };
+
+  // marker cluster group and heat layer
+  const markers = L.markerClusterGroup();
+  let heatLayer = null;
+
+  // Utility: safe number parse
+  function num(v){ const n = parseFloat(String(v).replace(',','.')); return isNaN(n)?null:n; }
+
+  // Load main CSV: kl_trendy_places_final.csv
+  function loadMainCSV(){
+    Papa.parse('kl_trendy_places_final.csv', {
+      download: true, header: true, skipEmptyLines: true,
+      complete: function(results){
+        const rows = results.data;
+        if(!rows || !rows.length){ showError('kl_trendy_places_final.csv not found or empty.'); return; }
+        processData(rows);
+      },
+      error: function(err){ showError('Error loading kl_trendy_places_final.csv — check file exists in same folder as index.html'); }
+    });
+  }
+
+  function showError(msg){
+    document.getElementById('list').innerHTML = '<div style="color:#ff9b9b">'+msg+'</div>';
+  }
+
+  function processData(rows){
+    // Normalize numeric fields & filter points with coords and >0 reviews
+    const cleaned = rows.map(r => ({
+      venue_name: (r.venue_name || r.Name || r.name || '').toString(),
+      total_reviews: parseInt(r.total_reviews || r.Review_Count || r.total_reviews || 0) || 0,
+      avg_sentiment: num(r.avg_sentiment),
+      pct_positive: num(r.pct_positive) || 0,
+      lat: num(r.Latitude || r.latitude || r.lat),
+      lng: num(r.Longitude || r.longitude || r.lng)
+    }));
+
+    // decide normalization basis
+    const hasAvg = cleaned.some(r => r.avg_sentiment !== null && !isNaN(r.avg_sentiment));
+    let minS=Infinity, maxS=-Infinity, minR=Infinity, maxR=-Infinity;
+    cleaned.forEach(r=>{
+      if(r.avg_sentiment!=null){ minS = Math.min(minS, r.avg_sentiment); maxS = Math.max(maxS, r.avg_sentiment); }
+      minR = Math.min(minR, r.total_reviews); maxR = Math.max(maxR, r.total_reviews);
+    });
+
+    function normalizedScore(r){
+      if(hasAvg && maxS>minS){
+        const s = 1 + 4*( (r.avg_sentiment - minS) / (maxS - minS) );
+        return Math.max(1, Math.min(5, isFinite(s)?s:3.0));
+      }
+      // fallback to review count
+      if(maxR>minR){
+        const s = 1 + 4*( (r.total_reviews - minR) / (maxR - minR) );
+        return Math.max(1, Math.min(5, isFinite(s)?s:3.0));
+      }
+      return 3.0;
+    }
+
+    // build heat data and markers
+    const heatData = [];
+    markers.clearLayers();
+
+    const listEl = document.getElementById('list');
+    listEl.innerHTML = '';
+
+    const valid = cleaned.filter(r => r.lat != null && r.lng != null && r.total_reviews>0);
+
+    valid.forEach((r, idx) => {
+      r.normalized = normalizedScore(r);
+      heatData.push([r.lat, r.lng, r.normalized]);
+      // marker color based on normalized score
+      const color = (r.normalized >= 4.5) ? '#2ecc71' :
+                    (r.normalized >= 4.0) ? '#27ae60' :
+                    (r.normalized >= 3.5) ? '#f1c40f' :
+                    (r.normalized >= 3.0) ? '#e67e22' : '#e74c3c';
+      const el = L.divIcon({
+        className: 'custom-pin',
+        html: `<svg width="26" height="34" viewBox="0 0 24 34" xmlns="http://www.w3.org/2000/svg"><path d="M12 0C7 0 3 4 3 9c0 7 9 18 9 18s9-11 9-18c0-5-4-9-9-9z" fill="${color}"/></svg>`,
+        iconSize: [26,34],
+        iconAnchor: [13,34]
+      });
+      const popup = `<div style="font-family:Arial,sans-serif;font-size:13px;">
+        <strong>${escapeHtml(r.venue_name)}</strong><br/>
+        Reviews: ${r.total_reviews}<br/>
+        Avg sentiment (norm): ${r.normalized.toFixed(2)} / 5.0<br/>
+        Positive %: ${r.pct_positive.toFixed(1)}%
+      </div>`;
+      const m = L.marker([r.lat, r.lng], {icon:el}).bindPopup(popup);
+      markers.addLayer(m);
+
+      // sidebar item
+      const item = document.createElement('div');
+      item.className = 'item';
+      item.innerHTML = `<strong>${escapeHtml(r.venue_name)}</strong><div class="meta">${r.total_reviews} reviews • ${r.normalized.toFixed(2)} / 5</div>`;
+      item.onclick = () => { map.setView([r.lat, r.lng], 16); m.openPopup(); };
+      listEl.appendChild(item);
+    });
+
+    // add clusters & heat
+    map.addLayer(markers);
+
+    if(heatLayer) map.removeLayer(heatLayer);
+    heatLayer = L.heatLayer(heatData.map(d=>[d[0],d[1],Math.max(d[2],0.1)]), {radius:25, blur:18, minOpacity:0.25}).addTo(map);
+
+    document.getElementById('zoomAll').onclick = (e) => { e.preventDefault(); map.fitBounds(markers.getBounds(), {padding:[40,40]}); };
+    map.fitBounds(markers.getBounds() || [[3.1390,101.6869]] , {padding:[40,40]});
+
+    // wire up search
+    document.getElementById('q').addEventListener('input', function(){
+      const q = this.value.toLowerCase();
+      Array.from(listEl.children).forEach(c => {
+        c.style.display = c.textContent.toLowerCase().includes(q) ? 'block' : 'none';
+      });
+    });
+  }
+
+  function escapeHtml(s){ return String(s||'').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+
+  // start
+  loadMainCSV();
+  </script>
+</body>
+</html>
